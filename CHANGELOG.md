@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.36 — Benutzerprogramme im lokalen Terminal
+
+- Die interaktive Shell übernimmt `HOME` aus dem Betriebssystemkonto. Hinter
+  `/usr/bin` und `/bin` stehen die absoluten Pfade zu `~/.local/bin` und `~/bin`
+  im Suchpfad.
+- `main` kann Einstellungen aus dem Bridge-Teststand 0.9.31 lesen. Eine dort
+  gespeicherte Freigabe zur Remote-Analyse ist an die eingetragene Bridge gebunden.
+
 ## 0.9.30 — Zuletzt geteilte Ausgabe einmalig abholen
 
 - Der allgemeine Abruf bietet ausschließlich die jüngste Freigabe an, solange sie

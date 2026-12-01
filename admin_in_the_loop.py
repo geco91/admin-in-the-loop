@@ -44,13 +44,13 @@ from types import MappingProxyType
 # Kanonische Version (Journal 8.10.: jede ausgelieferte Codeaenderung erhoehrt
 # mindestens den Patch-Stand). BRIDGE_SERVER_INFO pflegt eine separate Kopie im
 # Bridge-Block; ein Konsistenztest pinnt beide auf denselben Wert.
-APP_VERSION = "0.9.30"
+APP_VERSION = "0.9.36"
 
 
 # Single canonical UI/CLI version. The embedded bridge block keeps its own copy in
 # BRIDGE_SERVER_INFO; a consistency test pins both to the same value (Journal #88ff:
 # every delivered program state bumps at least the patch digit).
-APP_VERSION = "0.9.30"
+APP_VERSION = "0.9.36"
 
 
 def _load_bridge_component(namespace=None):
@@ -85,6 +85,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "--bridge":
 
 if os.name == "posix":
     import fcntl
+    import pwd
     import termios
 
 PROMPT = b"AITL_P0$ "
@@ -387,6 +388,13 @@ class PtySession:
         require(os.name == "posix", "unix_required")
         bash = shutil.which("bash")
         require(bool(bash), "bash_required")
+        try:
+            home = pwd.getpwuid(os.geteuid()).pw_dir
+        except KeyError:
+            raise ProbeError("terminal_home_unavailable") from None
+        require(os.path.isabs(home) and os.pathsep not in home, "terminal_home_unavailable")
+        paths = ("/usr/bin", "/bin", os.path.join(home, ".local", "bin"),
+                 os.path.join(home, "bin"))
         self.id = str(uuid.uuid4())
         self.generation = 0
         self.closed = False
@@ -397,7 +405,7 @@ class PtySession:
         # Explicit allowlist: no inherited bridge tokens, SSH agent or Python path.
         # Low-level probes keep history off; the interactive helper opts in to RAM-only history.
         child_env = {
-            "PATH": "/usr/bin:/bin", "TERM": "xterm-256color", "LC_ALL": "C",
+            "HOME": home, "PATH": os.pathsep.join(paths), "TERM": "xterm-256color", "LC_ALL": "C",
             "PS1": PROMPT.decode("ascii"), "PS2": "AITL_MORE> ",
             "HISTFILE": "/dev/null", "HISTSIZE": "1000" if history else "0", "HISTFILESIZE": "0",
             "HISTCONTROL": "ignoredups:ignorespace", "INPUTRC": "/dev/null",
@@ -2212,12 +2220,17 @@ class PreferenceStore:
             require(len(raw) <= 4096, "preferences_limit")
             value = decode_packet(raw)
             required = {"version", "final_return", "block_size"}
-            require(type(value) is dict and required <= set(value)
-                    and set(value) <= required | {"language", "command_risk", "text_review", "text_review_command", "text_review_output"}, "invalid_preferences")
+            optional = {"language", "command_risk", "command_risk_host", "text_review",
+                        "text_review_command", "text_review_output"}
+            require(type(value) is dict and required <= set(value) <= required | optional,
+                    "invalid_preferences")
             require(type(value["version"]) is int and value["version"] == 1, "preferences_version")
             require(type(value["final_return"]) is bool and value["block_size"] in BLOCK_SIZES,
                     "invalid_preferences")
             require("command_risk" not in value or type(value["command_risk"]) is bool,
+                    "invalid_preferences")
+            host = value.get("command_risk_host", "local")
+            require(isinstance(host, str) and (host == "local" or re.fullmatch("[0-9a-f]{64}", host)),
                     "invalid_preferences")
             for key in ("text_review", "text_review_command", "text_review_output"):
                 require(key not in value or type(value[key]) is bool, "invalid_preferences")
@@ -2244,11 +2257,13 @@ class PreferenceStore:
         self._save(value)
 
     def load_command_risk(self):
-        return self._load().get("command_risk", False)
+        value = self._load()
+        return value.get("command_risk", False) and value.get("command_risk_host", "local") == "local"
 
     def save_command_risk(self, enabled):
         require(type(enabled) is bool, "invalid_preferences")
         value = self._load()
+        value.pop("command_risk_host", None)
         value["command_risk"] = enabled
         self._save(value)
 
@@ -10955,7 +10970,7 @@ BRIDGE_RETENTION = 24 * 3600
 BRIDGE_OUTPUT_LIMIT = 64 * 1024
 BRIDGE_BLOCK_SIZES = ("SINGLE", "SMALL", "MEDIUM", "LARGE")
 BRIDGE_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26")
-BRIDGE_SERVER_INFO = {"name": "admin-in-the-loop", "version": "0.9.30"}
+BRIDGE_SERVER_INFO = {"name": "admin-in-the-loop", "version": "0.9.36"}
 BRIDGE_BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 # M9 Folgeaenderung (Operator-Journal 100): pairing-code validity 10 minutes; the
 # attempt limit (5), claim-path cooldown and the separate PAIR_PENDING token lifetime

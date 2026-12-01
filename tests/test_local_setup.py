@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import pwd
 import queue
 import stat
 import sys
@@ -11,7 +12,7 @@ import threading
 import time
 import unittest
 import zipfile
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -463,7 +464,7 @@ class AppVersionConsistencyTests(unittest.TestCase):
     muessen identisch sein; --version existiert im Haupt-Parser."""
 
     def test_version_sources_pinned(self):
-        self.assertEqual(a.APP_VERSION, "0.9.30")
+        self.assertEqual(a.APP_VERSION, "0.9.36")
         self.assertEqual(a.BRIDGE_SERVER_INFO["name"], "admin-in-the-loop")
         self.assertEqual(a.BRIDGE_SERVER_INFO["version"], a.APP_VERSION)
 
@@ -504,6 +505,24 @@ class ApplicationUpdateTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o750)
         self.assertEqual(settings.read_text(), '{"text_review_output": true}')
         self.assertEqual(list(self.target.parent.glob(".aitl-update-*")), [])
+
+    def test_update_reads_preferences_from_the_0_9_31_bridge_test_build(self):
+        self.target.write_bytes(self.source.replace(a.APP_VERSION.encode(), b"0.9.31"))
+        store = a.PreferenceStore(self.target.parent / "config")
+        store.save(False, "MEDIUM")
+        settings = store.directory / "preferences.json"
+        recipient = "ab" * 32
+        values = dict(json.loads(settings.read_bytes()), command_risk=True, command_risk_host=recipient)
+        settings.write_text(json.dumps(values), encoding="utf-8")
+
+        self.assertEqual(self.update(), 0)
+        self.assertEqual(store.load(), (False, "MEDIUM"))
+        self.assertFalse(store.load_command_risk())
+        store.save(True, "SMALL")
+        self.assertEqual(json.loads(settings.read_bytes())["command_risk_host"], recipient)
+        store.save_command_risk(True)
+        self.assertTrue(store.load_command_risk())
+        self.assertNotIn("command_risk_host", json.loads(settings.read_bytes()))
 
     def test_identical_download_does_not_replace_file_or_previous_backup(self):
         self.update()
@@ -612,6 +631,52 @@ class ApplicationUpdateTests(unittest.TestCase):
             response.read.assert_called_once_with(a.APP_UPDATE_LIMIT+1)
             with self.assertRaisesRegex(a.ProbeError, "update_redirect"):
                 build.call_args.args[0].redirect_request(None, None, 302, "", {}, "http://other/")
+
+
+class TerminalEnvironmentTests(unittest.TestCase):
+    def test_user_commands_in_directories_created_after_shell_start(self):
+        for parent_home in (None, ""):
+            with self.subTest(parent_home=parent_home), tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.dict(os.environ):
+                if parent_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = parent_home
+                home = Path(directory, "account home")
+                home.mkdir()
+                local_bin = home / ".local" / "bin"
+                home_bin = home / "bin"
+                with mock.patch.object(pwd, "getpwuid", return_value=mock.Mock(pw_dir=str(home))), \
+                        a.PtySession(directory, history=True) as session:
+                    for folder, name, marker in (
+                        (local_bin, "aitl-test-local", "AITL_LOCAL_OK"),
+                        (home_bin, "aitl-test-home", "AITL_BIN_OK"),
+                    ):
+                        folder.mkdir(parents=True)
+                        script = folder / name
+                        script.write_text(f"#!/bin/sh\nprintf '%s\\n' {marker}\n", encoding="ascii")
+                        script.chmod(0o700)
+                    session.write_transient(
+                        b"printf '\\nAITL_HOME=%s\\nAITL_PATH=%s\\n' \"$HOME\" \"$PATH\"; "
+                        b"aitl-test-local; aitl-test-home; printf '\\nAITL_ENV_DONE\\n'\n"
+                    )
+                    data = session.wait_for(b"\r\nAITL_ENV_DONE\r\n").data
+                    self.assertIn(os.fsencode(f"\r\nAITL_HOME={home}\r\n"), data)
+                    self.assertIn(os.fsencode(f"\r\nAITL_PATH=/usr/bin:/bin:{local_bin}:{home_bin}\r\n"), data)
+                    self.assertIn(b"\r\nAITL_LOCAL_OK\r\nAITL_BIN_OK\r\n", data)
+
+    def test_real_helper_uses_account_home_and_its_environment_allowlist(self):
+        home = pwd.getpwuid(os.geteuid()).pw_dir
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+            os.environ, {"HOME": directory, "SSH_AUTH_SOCK": "/unused/test-agent"}
+        ), closing(a.IntegrationFixture(directory)) as fixture:
+            fixture.manual(
+                'printf \'\\nAITL_HOME=%s\\nAITL_AGENT=%s\\n\' "$HOME" "${SSH_AUTH_SOCK-unset}"\n'
+            )
+            fixture.wait(lambda: b"\r\nAITL_AGENT=" in fixture.transcript
+                         and fixture.transcript.endswith(a.PROMPT))
+            self.assertIn(os.fsencode(f"\r\nAITL_HOME={home}\r\n"), fixture.transcript)
+            self.assertIn(b"\r\nAITL_AGENT=unset\r\n", fixture.transcript)
 
 
 class TerminalHistoryTests(unittest.TestCase):

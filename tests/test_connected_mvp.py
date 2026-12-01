@@ -2605,7 +2605,7 @@ class BridgeTunnelTests(unittest.TestCase):
             log = buffer.getvalue()
             self.assertEqual((status["phase"], status["detail"]), ("error", "tunnel_download_failed"))
             self.assertIn("Tunnel-Vorbereitung: offizielles Release von GitHub laden", log)
-            self.assertIn("Tunnel-Status: error (tunnel_download_failed)", log)
+            self.assertIn("Bridge -> Tunnel-Client: Status error (tunnel_download_failed)", log)
             self.assertNotIn("K" * 32, log)
 
     def test_finds_state_dir_client_kit(self):
