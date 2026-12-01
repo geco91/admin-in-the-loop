@@ -44,13 +44,13 @@ from types import MappingProxyType
 # Kanonische Version (Journal 8.10.: jede ausgelieferte Codeaenderung erhoehrt
 # mindestens den Patch-Stand). BRIDGE_SERVER_INFO pflegt eine separate Kopie im
 # Bridge-Block; ein Konsistenztest pinnt beide auf denselben Wert.
-APP_VERSION = "0.9.36"
+APP_VERSION = "0.9.37"
 
 
 # Single canonical UI/CLI version. The embedded bridge block keeps its own copy in
 # BRIDGE_SERVER_INFO; a consistency test pins both to the same value (Journal #88ff:
 # every delivered program state bumps at least the patch digit).
-APP_VERSION = "0.9.36"
+APP_VERSION = "0.9.37"
 
 
 def _load_bridge_component(namespace=None):
@@ -10412,8 +10412,11 @@ def run_gui():
     core = AppCore(preferences, ConnectionStore(preference_directory()))
     try:
         root = tk.Tk()
+        root.withdraw()
         core.start_local(os.getcwd())
         ReviewUI(root, core)
+        root.deiconify()
+        root.update_idletasks()  # Finish the first layout before restoring a connection.
         root.after_idle(core.begin_connection_recovery)
         root.mainloop()
     finally:
@@ -10970,7 +10973,7 @@ BRIDGE_RETENTION = 24 * 3600
 BRIDGE_OUTPUT_LIMIT = 64 * 1024
 BRIDGE_BLOCK_SIZES = ("SINGLE", "SMALL", "MEDIUM", "LARGE")
 BRIDGE_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26")
-BRIDGE_SERVER_INFO = {"name": "admin-in-the-loop", "version": "0.9.36"}
+BRIDGE_SERVER_INFO = {"name": "admin-in-the-loop", "version": "0.9.37"}
 BRIDGE_BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 # M9 Folgeaenderung (Operator-Journal 100): pairing-code validity 10 minutes; the
 # attempt limit (5), claim-path cooldown and the separate PAIR_PENDING token lifetime

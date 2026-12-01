@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.37 — Hauptfenster beim Start zuerst anzeigen
+
+- Die Oberfläche wird vollständig aufgebaut, bevor die gespeicherte
+  Bridge-Verbindung wiederhergestellt wird.
+
 ## 0.9.36 — Benutzerprogramme im lokalen Terminal
 
 - Die interaktive Shell übernimmt `HOME` aus dem Betriebssystemkonto. Hinter

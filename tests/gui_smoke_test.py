@@ -24,6 +24,42 @@ from test_connected_mvp import mcp, RemoteFixture
 from test_local_setup import fake_brew
 
 
+class GUIStartupTests(unittest.TestCase):
+    def test_main_panels_are_visible_before_saved_qrexec_recovery(self):
+        with tempfile.TemporaryDirectory(prefix="aitl-startup-") as directory:
+            config = Path(directory, "config")
+            profile = a.ConnectionProfile("https://127.0.0.1:8443", "a" * 64, "b" * 32,
+                                          "c" * 32, "d" * 64)
+            qrexec = {"target": "test-bridge", "port": 8443}
+            a.ConnectionStore(config).save_connection(profile, qrexec=qrexec)
+            create_ui = a.ReviewUI
+            views, observations = [], []
+
+            def observe_ui(root, core):
+                ui = create_ui(root, core)
+                views.append((ui, root.after(2000, root.quit)))
+                return ui
+
+            def observe_recovery(core):
+                (ui, _), = views
+                widgets = [ui.terminal_button, ui.review_notebook, ui.chat_code_label]
+                observations.append((core.saved_connection["qrexec"],
+                                     all(widget.winfo_viewable() for widget in widgets)))
+                ui.root.quit()
+
+            try:
+                with mock.patch.object(a, "preference_directory", return_value=config), \
+                        mock.patch.object(a, "ReviewUI", side_effect=observe_ui), \
+                        mock.patch.object(a.AppCore, "begin_connection_recovery", observe_recovery):
+                    a.run_gui()
+            finally:
+                for ui, timeout in views:
+                    ui.root.after_cancel(timeout)
+                    ui.root.destroy()
+
+            self.assertEqual(observations, [(qrexec, True)])
+
+
 class GUISmokeTests(unittest.TestCase):
     def test_native_tk_terminal_review_and_connection_dialog(self):
         with tempfile.TemporaryDirectory(prefix="aitl-gui-") as directory:
