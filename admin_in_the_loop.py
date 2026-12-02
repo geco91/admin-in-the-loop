@@ -44,13 +44,13 @@ from types import MappingProxyType
 # Kanonische Version (Journal 8.10.: jede ausgelieferte Codeaenderung erhoehrt
 # mindestens den Patch-Stand). BRIDGE_SERVER_INFO pflegt eine separate Kopie im
 # Bridge-Block; ein Konsistenztest pinnt beide auf denselben Wert.
-APP_VERSION = "0.9.37"
+APP_VERSION = "0.9.38"
 
 
 # Single canonical UI/CLI version. The embedded bridge block keeps its own copy in
 # BRIDGE_SERVER_INFO; a consistency test pins both to the same value (Journal #88ff:
 # every delivered program state bumps at least the patch digit).
-APP_VERSION = "0.9.37"
+APP_VERSION = "0.9.38"
 
 
 def _load_bridge_component(namespace=None):
@@ -2034,6 +2034,7 @@ UI_ENGLISH = {
     'Vorschlag verwerfen und Ausgabe prüfen': 'Discard proposal and review output',
     'Im Review-Bereich liegt die Ausgabe des vorherigen Kommandos. Möchtest du die Rückgabeprüfung verlassen und den neuen Kommandovorschlag prüfen? Die Ausgabe bleibt für eine spätere Rückgabe erhalten.': 'The review area contains the previous command’s output. Leave the output review and review the new command proposal? The output remains available to return later.',
     'Neuen Vorschlag prüfen': 'Review new proposal',
+    'Letzten Befehl laden': 'Reload Last Command',
     'Die Übertragung des vorherigen Befehls ist ungewiss. Trotzdem den neuen Befehl senden und auf die vorherige Rückgabe verzichten?': 'Delivery of the previous command is uncertain. Send the new command anyway and skip the previous output?',
     'Trotzdem senden und verzichten': 'Send anyway and skip output',
     'Terminal verbunden\nBash · lokale Sitzung\nApp schließen beendet diese Shell nicht': 'Terminal connected\nBash · local session\nClosing the app does not end this shell',
@@ -5181,6 +5182,7 @@ class AppCore:
         self.session = None
         self.inbox = {}
         self.review = None
+        self.last_mcp_review = None
         self.review_state = "EMPTY"
         self.revision = 0
         self.paused = False
@@ -5406,6 +5408,7 @@ class AppCore:
         return self.bridge_profile.recipient + (self.bridge_instance, self.bridge_generation)
 
     def _invalidate_bridge_review(self):
+        self.last_mcp_review = None
         if self.review_state == "TAKE_PENDING" and self.pending_take is not None:
             # Bridge loss during a pending take: discard locally (restore prior state,
             # devalue the nonce); a bridge-committed TAKEN is never rolled back and a
@@ -6156,6 +6159,7 @@ class AppCore:
                     review = self.review_command(text, pending["final_return"], target=pending["command_target"])
                     self.review = replace(review, proposal_id=value["submission_id"],
                                           expires_at=value["expires_at"])
+                    self.last_mcp_review = self.review
                     self.inbox.pop(value["submission_id"], None)
                     self.proposal_metadata.pop(value["submission_id"], None)
                     worker.post("poll")
@@ -6276,6 +6280,7 @@ class AppCore:
 
     STAGE_FREE = {"EMPTY", "REJECTED", "ACKNOWLEDGED", "ACKNOWLEDGED_LOCAL", "STALE",
                   "TRANSFERRED", "TRANSFER_UNCERTAIN", "COPIED"}
+    STAGE_BUSY = {"CHECKING", "TRANSFERRING", "SENDING", "DELIVERY_UNCERTAIN", "TAKE_PENDING"}
 
     def _require_free_stage(self):
         """Core-side initiation barrier: checked BEFORE any network send."""
@@ -6402,8 +6407,7 @@ class AppCore:
 
     def _new_review(self, direction, text, payload, final_return=False, lost_prefix=False, normalization=None,
                     output_source="TERMINAL", command_target="TERMINAL"):
-        require(self.review_state not in {"CHECKING", "TRANSFERRING", "SENDING", "DELIVERY_UNCERTAIN",
-                                          "TAKE_PENDING"}, "transfer_in_progress")
+        require(self.review_state not in self.STAGE_BUSY, "transfer_in_progress")
         clipboard = (direction == "TO_OUTPUT_SINK" and output_source == "CLIPBOARD"
                      or direction == "TO_TERMINAL" and command_target == "CLIPBOARD")
         require(clipboard or self.session is not None and self.connection == "CONNECTED",
@@ -6446,6 +6450,26 @@ class AppCore:
     def review_pending_proposal(self):
         require(bool(self.inbox), "no_pending_proposal")
         return self.review_proposal(next(iter(self.inbox)))
+
+    def can_reload_last_command(self):
+        original = self.last_mcp_review
+        return (original is not None and original.bridge_binding == self._bridge_binding()
+                and time.time() < original.expires_at
+                and self.review_state not in self.STAGE_BUSY and self.pending_take is None
+                and (self.command_target == "CLIPBOARD"
+                     or self.connection == "CONNECTED" and self.session is not None))
+
+    def reload_last_command(self):
+        """Replace the local stage using the original text of a confirmed MCP take."""
+        require(self.can_reload_last_command(), "reload_last_command_unavailable")
+        original = self.last_mcp_review
+        review = self.review_command(original.text)
+        self.review = replace(review, proposal_id=original.proposal_id, expires_at=original.expires_at,
+                              normalization=original.normalization)
+        self.staged_handoff = None
+        # An explicit reload waives the previous return. A send in flight is gated above.
+        self.open_return = None
+        return self.review
 
     def set_command_target(self, target):
         require(type(target) is str and target in COMMAND_TARGETS, "invalid_command_target")
@@ -6498,8 +6522,7 @@ class AppCore:
 
     def set_output_mode(self, mode):
         require(type(mode) is str and mode in OUTPUT_MODES, "invalid_output_mode")
-        require(self.review_state not in {"CHECKING", "TRANSFERRING", "SENDING", "DELIVERY_UNCERTAIN",
-                                          "TAKE_PENDING"} and self.pending_take is None,
+        require(self.review_state not in self.STAGE_BUSY and self.pending_take is None,
                 "transfer_in_progress")
         target = "CLIPBOARD" if mode == "CLIPBOARD" else "TERMINAL"
         if self.review and self.review.direction == "TO_TERMINAL" \
@@ -9021,7 +9044,7 @@ class ReviewUI:
         self.return_review_picker.grid(row=3, column=0, sticky="ew", pady=(8,0))
         self.review_picker = ttk.Button(right, textvariable=self.review_selection,
                                          command=lambda: self.toggle_review_selector("command"))
-        self.review_picker.grid(row=3, column=0, sticky="ew", pady=(8,0))
+        self.review_picker.grid(row=4, column=0, sticky="ew", pady=(8,0))
         for picker in (self.return_review_picker, self.review_picker):
             picker.bind("<Return>", lambda event: self._invoke_risk_control(event.widget))
         self.review_notebook = ttk.Notebook(middle)
@@ -9132,8 +9155,11 @@ class ReviewUI:
         self.chat_code_status_label.pack(fill="x", pady=(0, 4))
         self.chat_code_copy = ttk.Button(right_space, text=tr("Chat-Code kopieren"), command=self.chat_binding_action)
         self.chat_code_copy.pack(fill="x")
-        self.readiness = tk.Label(right, text="", wraplength=170, justify="center", padx=8, pady=10)
-        self.readiness.grid(row=2, column=0, sticky="ew", pady=(12, 4))
+        self.reload_command_button = ttk.Button(right, text=tr("Letzten Befehl laden"),
+                                                command=self.reload_last_command)
+        self.reload_command_button.grid(row=2, column=0)
+        self.readiness = tk.Label(right, text="", wraplength=170, justify="center", padx=8, pady=2)
+        self.readiness.grid(row=3, column=0, sticky="ew", pady=(2, 2))
 
         # Equal-height footers keep the existing common action baseline.
         self.button_hand_images = {}
@@ -10168,6 +10194,12 @@ class ReviewUI:
                 raise
         self.action(run)
 
+    def reload_last_command(self):
+        if self.action(self.core.reload_last_command) is not None:
+            for window in (self.conflict_dialog, getattr(self, "edit_window", None)):
+                if window is not None and window.winfo_exists():
+                    window.destroy()
+
     def _binding_selected(self, _event=None):
         self.binding_touched = True
         label = self.binding_value.get()
@@ -10283,6 +10315,7 @@ class ReviewUI:
         proposal_review_active = (snapshot.review is not None
                                   and snapshot.review.direction == "TO_TERMINAL"
                                   and snapshot.review_state in {"REVIEW", "OVERRIDE_REQUIRED"})
+        self.reload_command_button.configure(state="normal" if self.core.can_reload_last_command() else "disabled")
         ready = bool(snapshot.inbox)
         parked = self.core.staged_handoff is not None
         next_target = (self.core.staged_handoff["review"].command_target if parked
@@ -10973,7 +11006,7 @@ BRIDGE_RETENTION = 24 * 3600
 BRIDGE_OUTPUT_LIMIT = 64 * 1024
 BRIDGE_BLOCK_SIZES = ("SINGLE", "SMALL", "MEDIUM", "LARGE")
 BRIDGE_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26")
-BRIDGE_SERVER_INFO = {"name": "admin-in-the-loop", "version": "0.9.37"}
+BRIDGE_SERVER_INFO = {"name": "admin-in-the-loop", "version": "0.9.38"}
 BRIDGE_BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 # M9 Folgeaenderung (Operator-Journal 100): pairing-code validity 10 minutes; the
 # attempt limit (5), claim-path cooldown and the separate PAIR_PENDING token lifetime

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.38 — Letzten MCP-Befehl erneut zur Review laden
+
+- **Letzten Befehl laden** erstellt eine frische Review mit der ursprünglichen
+  Fassung des zuletzt übernommenen MCP-Befehls der aktuellen Bridge-Verbindung.
+- Die Aktion verwirft den bisherigen Review-Inhalt, eine Rücklage und eine offene
+  Rückgabe. Für die erneute Übergabe ist eine separate Freigabe erforderlich.
+
 ## 0.9.37 — Hauptfenster beim Start zuerst anzeigen
 
 - Die Oberfläche wird vollständig aufgebaut, bevor die gespeicherte

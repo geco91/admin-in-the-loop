@@ -16,7 +16,12 @@ weitergegeben. Das Terminal bleibt unabhängig manuell bedienbar.
 
 ## Aktuelle persönliche Testversion
 
-**v0.9.37 ist die aktuelle persönliche Testversion auf `geco91/main`.**
+**v0.9.38 ist die aktuelle persönliche Testversion auf `geco91/main`.**
+Rechts lädt **Letzten Befehl laden** den zuletzt zur Review übernommenen
+MCP-Befehl in seiner ursprünglichen Fassung. Die Aktion ersetzt die aktuelle
+Review und verwirft eine Rücklage und eine offene Rückgabe. Die neue Review
+benötigt eine eigene Freigabe.
+
 Das Hauptfenster wird vor der automatischen Wiederherstellung der Bridge-Verbindung aufgebaut.
 Im lokalen Terminal setzt AITL `HOME` aus dem Betriebssystemkonto. Der Suchpfad
 für die Shell enthält nach `/usr/bin` und `/bin` auch `~/.local/bin` und `~/bin`.
@@ -41,7 +46,7 @@ startet sie auf Deutsch, sonst auf Englisch. Unten im Fenster lässt sich
 „Systemstandard“, „Deutsch“ oder „English“ speichern; die Auswahl gilt nach
 dem nächsten App-Start. Eine laufende Review bleibt dabei erhalten.
 Ein weiterer Command-Vorschlag bei offener Command-Review wird hellorange
-angezeigt. UI und Bridge melden beide 0.9.37. Bestehende Einzeldatei-Installationen mit
+angezeigt. UI und Bridge melden beide 0.9.38. Bestehende Einzeldatei-Installationen mit
 `python3 admin_in_the_loop.py update geco91` aktualisieren und die jeweilige App
 bzw. Bridge anschließend selbst neu starten. Die folgenden Downloadlinks
 verweisen weiterhin auf den getaggten Stand v0.9.23.

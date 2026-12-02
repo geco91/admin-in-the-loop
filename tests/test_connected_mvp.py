@@ -1583,6 +1583,59 @@ class ControllerTakeFlowTests(unittest.TestCase):
             "state"], "TAKEN")
         self.core.reject(review.id)
 
+    def test_reload_last_mcp_command_replaces_output_review_and_sends_only_on_approval(self):
+        command = "printf 'replayed\\n' >> reload-count; printf 'REPLAY_%s\\n' RESULT"
+        submission = self.submit(command)
+        self.assertFalse(self.core.can_reload_last_command())
+        self.core.review_pending_proposal()
+        self.fixture.wait(lambda: self.core.review_state == "REVIEW", timeout=6)
+        original = self.core.review
+        edited = self.core.edit_review(original.id,
+            "printf 'edited\\n' >> reload-count; printf 'EDITED_%s\\n' RESULT")
+        self.core.approve(edited.id)
+        self.fixture.wait(lambda: self.core.review_state == "TRANSFERRED"
+                          and b"EDITED_RESULT\r\n" in self.core.output.data)
+        output_review = self.core.take_return_review()
+        count = Path(self.temp.name, "reload-count")
+        self.assertEqual(count.read_text(), "edited\n")
+
+        with mock.patch.object(self.core.channel, "send") as terminal_send, \
+                mock.patch.object(self.core.bridge_worker, "post") as bridge_post:
+            replay = self.core.reload_last_command()
+            terminal_send.assert_not_called()
+            bridge_post.assert_not_called()
+        self.assertEqual(self.core.review_state, "REVIEW")
+        self.assertNotEqual(replay.id, original.id)
+        self.assertGreater(replay.revision, output_review.revision)
+        self.assertEqual(replay.text, command + "\n")
+        self.assertEqual(replay.proposal_id, submission)
+        self.assertIsNone(self.core.open_return)
+        self.assertEqual(count.read_text(), "edited\n")
+        with self.assertRaisesRegex(a.ProbeError, "stale_review"):
+            self.core.approve(output_review.id)
+
+        self.core.approve(replay.id)
+        self.assertFalse(self.core.can_reload_last_command())
+        self.fixture.wait(lambda: self.core.review_state == "TRANSFERRED"
+                          and b"REPLAY_RESULT\r\n" in self.core.output.data)
+        self.assertEqual(count.read_text(), "edited\nreplayed\n")
+        self.assertEqual(self.core.open_return["command_review_id"], replay.id)
+        capture = self.core.take_return_review()
+        self.assertIn("REPLAY_RESULT", capture.text)
+        self.assertNotIn("EDITED_RESULT", capture.text)
+        self.core.approve(capture.id)
+        self.fixture.wait(lambda: self.core.review_state == "ACKNOWLEDGED", timeout=6)
+        shared = mcp(self.process, "get_approved_output", {"submission_id": submission})["outputs"]
+        self.assertEqual([item["text"] for item in shared], [capture.text])
+
+        self.core.last_mcp_review = a.replace(original, expires_at=time.time() - 1)
+        self.assertFalse(self.core.can_reload_last_command())
+        with self.assertRaisesRegex(a.ProbeError, "reload_last_command_unavailable"):
+            self.core.reload_last_command()
+        self.assertEqual(self.core.review, capture)
+        self.core.disconnect_bridge()
+        self.assertIsNone(self.core.last_mcp_review)
+
     def test_pending_discard_restores_prior_state_and_late_ack_is_ignored(self):
         submission = self.submit("true")
         self.core.review_proposal(submission)

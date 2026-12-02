@@ -1403,6 +1403,8 @@ class StageConflictDialogTests(unittest.TestCase):
         for callback in self.root.tk.call("after", "info"):
             self.root.after_cancel(callback)
         self.root.destroy()
+        self.ui = self.core = self.root = None
+        gc.collect()  # Dispose Tcl-owned cycles on the creating thread.
         self.tmp.cleanup()
 
     def submit(self, text, request):
@@ -1433,6 +1435,41 @@ class StageConflictDialogTests(unittest.TestCase):
         self.assertEqual(self.ui.conflict_message_label.cget("text"), message)
         self.assertEqual([button.cget("text") for button in self.ui.conflict_buttons.values()],
                          ordered_labels)
+
+    def test_reload_button_discards_parked_review_and_open_return(self):
+        reload_button = self.ui.reload_command_button
+        self.assertTrue(reload_button.instate(["disabled"]))
+        self.submit("printf 'FIRST_RELOAD\\n'", "GUI_RELOAD_FIRST_01")
+        self.take()
+        self.transfer()
+        self.until(lambda: b"FIRST_RELOAD\r\n" in self.core.output.data)
+        self.ui.from_terminal_button.invoke()
+        self.submit("printf 'RELOAD_THIS\\n'", "GUI_RELOAD_SECOND_01")
+        self.ui.from_ai_button.invoke()
+        self.ui.conflict_buttons["LEAVE_RETURN_TAKE_PROPOSAL"].invoke()
+        self.until(lambda: self.core.review_state == "REVIEW"
+                   and self.core.review.direction == "TO_TERMINAL")
+        original = self.core.review
+        self.ui.from_terminal_button.invoke()
+        self.ui.conflict_buttons["DISCARD_PROPOSAL_TAKE_RETURN"].invoke()
+        self.assertIsNotNone(self.core.staged_handoff)
+        self.assertEqual(self.core.review.direction, "TO_OUTPUT_SINK")
+        self.submit("printf 'STILL_IN_INBOX\\n'", "GUI_RELOAD_INBOX_01")
+        self.assertTrue(reload_button.instate(["!disabled"]))
+        self.assertLess(reload_button.winfo_rooty(), self.ui.readiness.winfo_rooty())
+
+        with mock.patch.object(self.core.channel, "send") as terminal_send:
+            reload_button.invoke()
+            terminal_send.assert_not_called()
+        self.assertEqual(self.core.review_state, "REVIEW")
+        self.assertNotEqual(self.core.review.id, original.id)
+        self.assertEqual(self.core.review.text, original.text)
+        self.assertEqual(self.core.review.proposal_id, original.proposal_id)
+        self.assertIsNone(self.core.staged_handoff)
+        self.assertIsNone(self.core.open_return)
+        self.assertEqual(list(self.core.inbox.values()), ["printf 'STILL_IN_INBOX\\n'"])
+        self.assertEqual(self.ui.review_notebook.select(), str(self.ui.code_tab))
+        self.assertTrue(self.ui.approve_button.instate(["!disabled"]))
 
     def test_clipboard_selection_reads_on_check_and_requires_explicit_approval(self):
         self.submit("printf 'LOCAL_SOURCE\\n'", "GUI_CLIPBOARD_SOURCE_001")
@@ -1674,6 +1711,15 @@ class StageConflictDialogTests(unittest.TestCase):
                            ["Trotzdem senden und verzichten", "Abbrechen"])
         self.ui.conflict_buttons["CANCEL"].invoke()
         self.root.update()
+        self.assertFalse(self.core.uncertain_transfer["operator_acknowledged"])
+        self.assertFalse(Path(self.tmp.name, "gui-unc-b-marker").exists())
+        self.ui.approve_button.invoke()
+        self.until(lambda: self.ui.conflict_dialog is not None and self.ui.conflict_dialog.winfo_exists())
+        old_dialog = self.ui.conflict_dialog
+        old_review = self.core.review
+        self.ui.reload_command_button.invoke()
+        self.assertFalse(old_dialog.winfo_exists())
+        self.assertNotEqual(self.core.review.id, old_review.id)
         self.assertFalse(self.core.uncertain_transfer["operator_acknowledged"])
         self.assertFalse(Path(self.tmp.name, "gui-unc-b-marker").exists())
         self.ui.approve_button.invoke()
